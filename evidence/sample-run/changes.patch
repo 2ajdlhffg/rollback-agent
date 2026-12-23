@@ -1,0 +1,30 @@
+--- a/textkit/core.py
++++ b/textkit/core.py
+@@ -1,5 +1,19 @@
+ """textkit 核心文本工具。"""
+ import re
++
++
++def truncate(text, limit=20, ellipsis="…"):
++    """把文本截断到 limit 个字符以内，超长时以 ellipsis 结尾。
++
++    limit 必须为正整数；ellipsis 长度计入 limit。
++    """
++    if limit <= 0:
++        raise ValueError("limit must be positive")
++    if len(text) <= limit:
++        return text
++    if limit <= len(ellipsis):
++        return ellipsis[:limit]
++    return text[: limit - len(ellipsis)] + ellipsis
+ 
+ 
+ def slugify(text):
+--- a/textkit/__init__.py
++++ b/textkit/__init__.py
+@@ -1,3 +1,3 @@
+-from .core import slugify, word_count
++from .core import slugify, truncate, word_count
+ 
+-__all__ = ["slugify", "word_count"]
++__all__ = ["slugify", "truncate", "word_count"]

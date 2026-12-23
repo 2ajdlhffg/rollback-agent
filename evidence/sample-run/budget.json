@@ -1,0 +1,13 @@
+{
+  "prompt_tokens": 490,
+  "completion_tokens": 173,
+  "tokens_estimated": true,
+  "model_calls": 1,
+  "wall_seconds": 0.286,
+  "limits": {
+    "max_tokens": 200000,
+    "max_calls": 60,
+    "timeout": 1800
+  },
+  "resource_weight": 0.3
+}

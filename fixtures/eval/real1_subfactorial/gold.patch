@@ -1,0 +1,65 @@
+<<<<<<< SEARCH more_itertools/more.py
+    'strictly_n',
+    'substrings',
+=======
+    'strictly_n',
+    'subfactorial',
+    'substrings',
+>>>>>>> REPLACE
+<<<<<<< SEARCH more_itertools/more.py
+    ``round(math.factorial(n) / math.e)``.
+=======
+    ``round(math.factorial(n) / math.e)``.   The more-itertools function
+    :func:`subfactorial` computes this directly.
+>>>>>>> REPLACE
+<<<<<<< SEARCH more_itertools/more.py
+        value, self.link = link
+        return value
+=======
+        value, self.link = link
+        return value
+
+
+def subfactorial(n):
+    """Number of permutations of *n* elements with no fixed points.
+
+    The :func:`subfactorial` function computes the length of
+    :func:`derangements`.  For example, there are 1,854 ways to
+    rearrange the letters in word "epsilon" without leaving any
+    letter in its original position:
+
+        >>> from more_itertools import derangements, ilen
+        >>> ilen(derangements('epsilon'))
+        1854
+        >>> subfactorial(len('epsilon'))
+        1854
+
+    Reference:  https://oeis.org/A000166
+
+    """
+    if n < 0:
+        raise ValueError
+    sf = adj = 1
+    for i in range(n + 1):
+        sf = sf * i + adj
+        adj = -adj
+    return sf
+>>>>>>> REPLACE
+<<<<<<< SEARCH more_itertools/more.pyi
+    'strictly_n',
+    'substrings',
+=======
+    'strictly_n',
+    'subfactorial',
+    'substrings',
+>>>>>>> REPLACE
+<<<<<<< SEARCH more_itertools/more.pyi
+) -> Iterator[_T]: ...
+
+class serialize
+=======
+) -> Iterator[_T]: ...
+def subfactorial(n: int) -> int: ...
+
+class serialize
+>>>>>>> REPLACE

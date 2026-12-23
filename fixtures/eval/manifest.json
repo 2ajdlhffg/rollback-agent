@@ -1,0 +1,173 @@
+{
+  "blind_set": {
+    "design": "冻结盲测4题密封保存于队内，不随公开仓库发布；版本冻结后统一解封、首次运行计分、解封即消耗。协议见docs/blind-eval-protocol.md。",
+    "status": "built_frozen_not_published",
+    "count": 4,
+    "protocol": "docs/blind-eval-protocol.md"
+  },
+  "created": "2026-12-23",
+  "note": "冒烟层3题为本地构造PR式回退题（完整实现回退为父状态，非外部真实PR，保留作管道冒烟）；核心层real1-5为2026-12-23联网核验的真实开源功能PR回退题（父提交裁剪快照+PR描述改任务说明+PR测试作隐藏验收+gold补丁，来源/许可证/裁剪范围见各题SOURCE.md）。契约型与描述型分开统计。",
+  "scoring": {
+    "failure_classes": [
+      "model_format",
+      "edit_rejected",
+      "functional_gate",
+      "regression_gate",
+      "static_check",
+      "budget_exhausted",
+      "environment",
+      "no_candidate",
+      "duplicate_candidate",
+      "unknown"
+    ],
+    "first_run_only": true,
+    "strong_baseline": "单次生成基线：--candidates off（一次生成、无扩候选），与触发式全量同题对比成功率/回归率/token/耗时"
+  },
+  "tasks": [
+    {
+      "gold_patch": null,
+      "hidden": "../hidden/test_acceptance_truncate.py",
+      "id": "smoke1_truncate",
+      "layer": "smoke",
+      "provenance": "local_pr_style_rollback",
+      "repo": "../toy_repo",
+      "task": "../toy_repo/TASK.md",
+      "type": "contract"
+    },
+    {
+      "gold_patch": "smoke2_duration/gold.patch",
+      "hidden": "hidden/test_acceptance_duration.py",
+      "id": "smoke2_duration",
+      "layer": "smoke",
+      "provenance": "local_pr_style_rollback",
+      "repo": "smoke2_duration",
+      "task": "smoke2_duration/TASK.md",
+      "type": "contract"
+    },
+    {
+      "gold_patch": "smoke3_retry/gold.patch",
+      "hidden": "hidden/test_acceptance_retry.py",
+      "id": "smoke3_retry",
+      "layer": "smoke",
+      "provenance": "local_pr_style_rollback",
+      "repo": "smoke3_retry",
+      "task": "smoke3_retry/TASK.md",
+      "type": "contract"
+    },
+    {
+      "id": "real1_subfactorial",
+      "layer": "core",
+      "type": "contract",
+      "provenance": "real_pr",
+      "repo": "real1_subfactorial/repo",
+      "task": "real1_subfactorial/TASK.md",
+      "hidden": "hidden/test_acceptance_subfactorial.py",
+      "gold_patch": "real1_subfactorial/gold.patch",
+      "source_url": "https://github.com/more-itertools/more-itertools/pull/1166",
+      "license": "MIT",
+      "verified": "2026-12-23",
+      "base_commit": "0c48044a70bae53fed919526bb1229d459a3e496",
+      "head_commit": "842a2b17a8e3f78462fe20cd4a88abd32085c111",
+      "existing_tests": {
+        "runner": "unittest",
+        "dir": "tests",
+        "pattern": "test_*.py"
+      }
+    },
+    {
+      "id": "real2_human_readable_list",
+      "layer": "core",
+      "type": "contract",
+      "provenance": "real_pr",
+      "repo": "real2_human_readable_list/repo",
+      "task": "real2_human_readable_list/TASK.md",
+      "hidden": "hidden/test_acceptance_human_readable_list.py",
+      "gold_patch": "real2_human_readable_list/gold.patch",
+      "source_url": "https://github.com/mahmoud/boltons/pull/388",
+      "license": "BSD-3-Clause",
+      "verified": "2026-12-23",
+      "base_commit": "6b9a2bf202e3e2c5a56718b4fea5914de5a97107",
+      "head_commit": "ce7c7d2b15ea189c1284a48d742a7862bfae8606",
+      "existing_tests": {
+        "runner": "function",
+        "modules": [
+          "tests.test_strutils"
+        ]
+      }
+    },
+    {
+      "id": "real3_croniter_precision",
+      "layer": "core",
+      "type": "contract",
+      "provenance": "real_pr",
+      "repo": "real3_croniter_precision/repo",
+      "task": "real3_croniter_precision/TASK.md",
+      "hidden": "hidden/test_acceptance_croniter_precision.py",
+      "gold_patch": "real3_croniter_precision/gold.patch",
+      "source_url": "https://github.com/pallets-eco/croniter/pull/202",
+      "license": "MIT",
+      "verified": "2026-12-23",
+      "base_commit": "289bf733a7cc718cdcf49c7d13f3c9f16998ea00",
+      "head_commit": "7415d1e47052627eb91a8ca53440615ab823b23e",
+      "dependencies": [
+        "python-dateutil"
+      ],
+      "existing_tests": {
+        "runner": "unittest",
+        "dir": "src/croniter/tests",
+        "top": "src",
+        "pattern": "test_*.py",
+        "pythonpath": [
+          "src"
+        ]
+      }
+    },
+    {
+      "id": "real4_parse_uppercase",
+      "layer": "core",
+      "type": "contract",
+      "provenance": "real_pr",
+      "repo": "real4_parse_uppercase/repo",
+      "task": "real4_parse_uppercase/TASK.md",
+      "hidden": "hidden/test_acceptance_parse_uppercase.py",
+      "gold_patch": "real4_parse_uppercase/gold.patch",
+      "source_url": "https://github.com/r1chardj0n3s/parse/pull/230",
+      "license": "MIT",
+      "verified": "2026-12-23",
+      "base_commit": "4ded1bc8897b29f7a1c905b21ce1cf40f9e733a6",
+      "head_commit": "ffad578b1129bfe2a572a3eb35329fc37bfcd22b",
+      "existing_tests": {
+        "runner": "function",
+        "modules": [
+          "tests.test_bugs",
+          "tests.test_findall",
+          "tests.test_parsetype",
+          "tests.test_pattern",
+          "tests.test_result",
+          "tests.test_search"
+        ]
+      }
+    },
+    {
+      "id": "real5_addict_freeze",
+      "layer": "core",
+      "type": "contract",
+      "provenance": "real_pr",
+      "repo": "real5_addict_freeze/repo",
+      "task": "real5_addict_freeze/TASK.md",
+      "hidden": "hidden/test_acceptance_addict_freeze.py",
+      "gold_patch": "real5_addict_freeze/gold.patch",
+      "source_url": "https://github.com/mewwts/addict/pull/130",
+      "license": "MIT",
+      "verified": "2026-12-23",
+      "base_commit": "36ef083ecac4ae0eecda902be03627c54a92b425",
+      "head_commit": "07b501bbd436c10a52b4c207ff27da26c853c090",
+      "existing_tests": {
+        "runner": "unittest",
+        "dir": ".",
+        "pattern": "test_addict.py"
+      }
+    }
+  ],
+  "version": 2
+}

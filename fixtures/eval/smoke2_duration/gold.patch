@@ -1,0 +1,34 @@
+<<<<<<< SEARCH timekit/core.py
+"""timekit 时间工具。"""
+=======
+"""timekit 时间工具。"""
+import re
+
+_UNITS = {"d": 86400, "h": 3600, "m": 60, "s": 1}
+_PART = re.compile(r"(\d+)\s*([dhms])")
+
+
+def parse_duration(text):
+    """解析 1h30m15s 形式时长，返回总秒数。"""
+    s = (text or "").strip()
+    if not s:
+        raise ValueError("empty duration")
+    pos, total = 0, 0
+    for m in _PART.finditer(s):
+        if s[pos:m.start()].strip():
+            raise ValueError(f"invalid duration: {text!r}")
+        total += int(m.group(1)) * _UNITS[m.group(2)]
+        pos = m.end()
+    if pos == 0 or s[pos:].strip():
+        raise ValueError(f"invalid duration: {text!r}")
+    return total
+>>>>>>> REPLACE
+<<<<<<< SEARCH timekit/__init__.py
+from .core import format_seconds
+
+__all__ = ["format_seconds"]
+=======
+from .core import format_seconds, parse_duration
+
+__all__ = ["format_seconds", "parse_duration"]
+>>>>>>> REPLACE

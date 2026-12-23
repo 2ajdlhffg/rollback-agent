@@ -1,0 +1,223 @@
+{
+  "task_id": "3befa17ecb69",
+  "status": "completed",
+  "finished_at": "2026-12-23T05:51:52+0000",
+  "wall_seconds": 0.286,
+  "model": {
+    "name": "mock",
+    "tool_call_mode": "native",
+    "mock": true
+  },
+  "budget": {
+    "prompt_tokens": 490,
+    "completion_tokens": 173,
+    "tokens_estimated": true,
+    "model_calls": 1,
+    "wall_seconds": 0.286,
+    "limits": {
+      "max_tokens": 200000,
+      "max_calls": 60,
+      "timeout": 1800
+    },
+    "resource_weight": 0.3
+  },
+  "tests": {
+    "baseline_failures": [],
+    "after_failures": [],
+    "new_failures": []
+  },
+  "changes": {
+    "files_changed": [
+      "textkit/core.py",
+      "textkit/__init__.py"
+    ],
+    "patch_file": "changes.patch"
+  },
+  "interventions": 0,
+  "ablation": {
+    "config": "A",
+    "description": "完整系统：触发式扩候选+指纹止损+双门",
+    "candidate_mode": "triggered",
+    "fingerprint_stop": true,
+    "gates": true,
+    "gates_observational_only": false
+  },
+  "candidate_mode": "triggered",
+  "candidates": [
+    {
+      "index": 1,
+      "patch_digest": "24f7ad204ad6ecf5",
+      "applied": true,
+      "files_changed": [
+        "textkit/core.py",
+        "textkit/__init__.py"
+      ],
+      "diff_lines": 30,
+      "gates_observational_only": false,
+      "static_check": {
+        "ok": true,
+        "errors": []
+      },
+      "functional_gate": {
+        "passed": true,
+        "sufficient": true,
+        "checks": [
+          {
+            "identifier": "truncate",
+            "defined": true,
+            "defined_in": [
+              "textkit/core.py"
+            ],
+            "in_baseline": false,
+            "evidence": "new",
+            "keyword_params": [
+              "ellipsis",
+              "limit"
+            ],
+            "reachable_via": "textkit.core",
+            "signature_ok": true
+          }
+        ],
+        "import_smoke": {
+          "modules": [
+            "textkit",
+            "textkit.core"
+          ],
+          "ok": true,
+          "detail": ""
+        },
+        "reason": ""
+      },
+      "regression_gate": {
+        "passed": true,
+        "sufficient": true,
+        "new_failures": [],
+        "baseline_failures": [],
+        "after_failures": [],
+        "baseline_exit_code": 0,
+        "after_exit_code": 0,
+        "baseline_test_count": 2,
+        "after_test_count": 2,
+        "reason": ""
+      },
+      "budget": {
+        "prompt_tokens": 490,
+        "completion_tokens": 173,
+        "tokens_estimated": true,
+        "model_calls": 1,
+        "wall_seconds": 0.209,
+        "limits": {
+          "max_tokens": 200000,
+          "max_calls": 60,
+          "timeout": 1800
+        },
+        "resource_weight": 0.3
+      }
+    }
+  ],
+  "expand_decisions": [
+    {
+      "expand": false,
+      "triggers": [],
+      "risk": {
+        "level": "normal",
+        "reasons": []
+      },
+      "budget_headroom": 0.983,
+      "already": 1,
+      "cap": 3,
+      "threshold": 0.35,
+      "reason": "首候选双门全过且非高风险，不扩候选省资源",
+      "policy_tier": "abundant"
+    }
+  ],
+  "gates": {
+    "functional": {
+      "passed": true,
+      "sufficient": true,
+      "checks": [
+        {
+          "identifier": "truncate",
+          "defined": true,
+          "defined_in": [
+            "textkit/core.py"
+          ],
+          "in_baseline": false,
+          "evidence": "new",
+          "keyword_params": [
+            "ellipsis",
+            "limit"
+          ],
+          "reachable_via": "textkit.core",
+          "signature_ok": true
+        }
+      ],
+      "import_smoke": {
+        "modules": [
+          "textkit",
+          "textkit.core"
+        ],
+        "ok": true,
+        "detail": ""
+      },
+      "reason": ""
+    },
+    "regression": {
+      "passed": true,
+      "sufficient": true,
+      "new_failures": [],
+      "baseline_failures": [],
+      "after_failures": [],
+      "baseline_exit_code": 0,
+      "after_exit_code": 0,
+      "baseline_test_count": 2,
+      "after_test_count": 2,
+      "reason": ""
+    },
+    "static": {
+      "ok": true,
+      "errors": []
+    },
+    "observational_only": false,
+    "selected_candidate": 1,
+    "selection_reason": "选候选#1：功能门=True 回归门=True 静态=True 改动文件2个 diff30行；共比较1个候选",
+    "final_recheck": {
+      "consistent_with_candidate": true,
+      "regression": {
+        "passed": true,
+        "sufficient": true,
+        "new_failures": [],
+        "baseline_failures": [],
+        "after_failures": [],
+        "baseline_exit_code": 0,
+        "after_exit_code": 0,
+        "baseline_test_count": 2,
+        "after_test_count": 2,
+        "reason": ""
+      }
+    }
+  },
+  "failure_class": null,
+  "repair": {
+    "fingerprints": [],
+    "stop_decisions": [],
+    "would_stop_decisions": [],
+    "policy_history": [
+      {
+        "tier": "abundant",
+        "headroom": 1.0,
+        "resource_weight": 0.3,
+        "expand_threshold": 0.35,
+        "candidate_cap": 3,
+        "repair_rounds": 3,
+        "observation_limit_chars": 4000,
+        "allow_expand": true,
+        "reason": "预算余量充足，正常探索"
+      }
+    ],
+    "masked_observations": []
+  },
+  "notes": [
+    "选候选#1：功能门=True 回归门=True 静态=True 改动文件2个 diff30行；共比较1个候选"
+  ]
+}

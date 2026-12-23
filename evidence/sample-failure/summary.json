@@ -1,0 +1,124 @@
+{
+  "task_id": "787fc67cd23b",
+  "status": "incomplete",
+  "finished_at": "2026-12-23T05:51:52+0000",
+  "wall_seconds": 0.078,
+  "model": {
+    "name": "mock",
+    "tool_call_mode": "text_patch",
+    "mock": true
+  },
+  "budget": {
+    "prompt_tokens": 231,
+    "completion_tokens": 2,
+    "tokens_estimated": true,
+    "model_calls": 2,
+    "wall_seconds": 0.078,
+    "limits": {
+      "max_tokens": 200000,
+      "max_calls": 60,
+      "timeout": 1800
+    },
+    "resource_weight": 0.3
+  },
+  "tests": {
+    "baseline_failures": [],
+    "after_failures": [],
+    "new_failures": []
+  },
+  "changes": {
+    "files_changed": [],
+    "patch_file": "changes.patch"
+  },
+  "interventions": 0,
+  "ablation": {
+    "config": "A",
+    "description": "完整系统：触发式扩候选+指纹止损+双门",
+    "candidate_mode": "triggered",
+    "fingerprint_stop": true,
+    "gates": true,
+    "gates_observational_only": false
+  },
+  "candidate_mode": "triggered",
+  "candidates": [],
+  "expand_decisions": [],
+  "gates": null,
+  "failure_class": "no_candidate",
+  "repair": {
+    "fingerprints": [
+      {
+        "fingerprint": {
+          "id": "ad278795cd4c",
+          "kind": "model_format",
+          "functional": null,
+          "regression": null,
+          "new_failures": [],
+          "missing": [],
+          "error_kind": ""
+        },
+        "occurrences": 1,
+        "where": "candidate1/round1",
+        "stop": false,
+        "reason": "失败指纹 ad278795cd4c 首次出现（model_format），允许换方案重试",
+        "would_stop": false,
+        "fingerprint_stop_enabled": true
+      },
+      {
+        "fingerprint": {
+          "id": "ad278795cd4c",
+          "kind": "model_format",
+          "functional": null,
+          "regression": null,
+          "new_failures": [],
+          "missing": [],
+          "error_kind": ""
+        },
+        "occurrences": 2,
+        "where": "candidate1/round2",
+        "stop": true,
+        "reason": "失败指纹 ad278795cd4c 第2次出现（model_format），修复无进展，止损停扩/停修",
+        "would_stop": true,
+        "fingerprint_stop_enabled": true
+      }
+    ],
+    "stop_decisions": [
+      {
+        "fingerprint": {
+          "id": "ad278795cd4c",
+          "kind": "model_format",
+          "functional": null,
+          "regression": null,
+          "new_failures": [],
+          "missing": [],
+          "error_kind": ""
+        },
+        "occurrences": 2,
+        "where": "candidate1/round2",
+        "stop": true,
+        "reason": "失败指纹 ad278795cd4c 第2次出现（model_format），修复无进展，止损停扩/停修",
+        "would_stop": true,
+        "fingerprint_stop_enabled": true
+      }
+    ],
+    "would_stop_decisions": [],
+    "policy_history": [
+      {
+        "tier": "abundant",
+        "headroom": 1.0,
+        "resource_weight": 0.3,
+        "expand_threshold": 0.35,
+        "candidate_cap": 3,
+        "repair_rounds": 3,
+        "observation_limit_chars": 4000,
+        "allow_expand": true,
+        "reason": "预算余量充足，正常探索"
+      }
+    ],
+    "masked_observations": []
+  },
+  "notes": [
+    "失败指纹 ad278795cd4c 第2次出现（model_format），修复无进展，止损停扩/停修",
+    "无可用候选",
+    "无可用候选补丁"
+  ]
+}

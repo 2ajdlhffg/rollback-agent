@@ -155,10 +155,11 @@ class TestPipelineRepairLoop(unittest.TestCase):
         self.assertIn("指纹止损", summary["expand_decisions"][-1]["reason"])
 
     def test_same_edit_reject_fingerprint_stops(self):
+        # edit 被拒先在候选内带真实片段重试（2 次），重复补丁即停，
+        # 不再扩成多个候选烧调用
         summary, model = self._run([_REJECT1, _REJECT2, _REJECT1])
-        self.assertEqual(len(summary["candidates"]), 2)
-        self.assertEqual(model.calls, 2)
-        self.assertTrue(summary["repair"]["stop_decisions"])
+        self.assertEqual(len(summary["candidates"]), 1)
+        self.assertEqual(model.calls, 3)
 
     def test_model_format_repeat_stops_repair_early(self):
         summary, model = self._run(["没有补丁", "还是没有", "依然没有"])

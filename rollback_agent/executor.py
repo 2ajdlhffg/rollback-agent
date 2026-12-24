@@ -105,13 +105,66 @@ class TestRunner:
         self.test_argv = test_argv
         self.executor = Executor(repo, env_extra=env_extra)
 
-    def run_tests(self, timeout=600):
-        if not self.test_argv:
-            return {"ran": False, "exit_code": None, "failures": [],
-                    "test_count": None, "output": "未探测到测试入口"}
-        res = self.executor.run(self.test_argv, timeout=timeout)
+    def _run_argv(self, argv, timeout):
+        res = self.executor.run(argv, timeout=timeout)
         output = (res["stdout"] + "\n" + res["stderr"]).strip()
         return {"ran": True, "exit_code": res["exit_code"],
                 "failures": parse_failures(output),
                 "test_count": parse_test_count(output), "output": output,
                 "seconds": res["seconds"]}
+
+    def run_tests(self, timeout=600):
+        if not self.test_argv:
+            return {"ran": False, "exit_code": None, "failures": [],
+                    "test_count": None, "output": "未探测到测试入口",
+                    "runner": None}
+        result = self._run_argv(self.test_argv, timeout)
+        argv = self.test_argv
+        result["runner"] = ("pytest" if argv[1:3] == ["-m", "pytest"]
+                            else "function" if argv[1:2] and
+                            argv[1].endswith("function_runner.py")
+                            else "unittest")
+        # 运行时兜底一：addopts 含未装插件参数（--cov*，入口剥离
+        # 没覆盖到的配置位置/PYTEST_ADDOPTS）=> pytest exit 4，
+        # 剥空 addopts 重跑，不把环境崩溃记成回归证据不足。
+        if result["runner"] == "pytest" \
+                and result["exit_code"] == 4 \
+                and "unrecognized arguments" in result["output"] \
+                and "--cov" in result["output"]:
+            retry_argv, i = [], 0
+            while i < len(argv):
+                if argv[i] == "-o" and i + 1 < len(argv) \
+                        and argv[i + 1].startswith("addopts="):
+                    i += 2
+                    continue
+                retry_argv.append(argv[i])
+                i += 1
+            retry = self._run_argv(retry_argv + ["-o", "addopts="],
+                                   timeout)
+            retry["output"] = ("[addopts 含未装插件参数 --cov*，"
+                               "剥离后重跑]\n" + retry["output"])
+            retry["runner"] = "pytest"
+            return retry
+        # 运行时兜底二：入口探测时 pytest 在、子进程环境却缺失
+        # （解释器不一致等）=> 降级 function runner 重跑同一目标，
+        # 不把环境崩溃记成回归证据不足。
+        if result["runner"] == "pytest" \
+                and "No module named pytest" in result["output"]:
+            targets, skip_next = [], False
+            for a in argv[3:]:
+                if skip_next:
+                    skip_next = False
+                elif a == "-o":
+                    skip_next = True
+                elif not a.startswith("-"):
+                    targets.append(a)
+            targets = targets or ["."]
+            runner = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                  "function_runner.py")
+            fallback = self._run_argv([argv[0], runner] + targets, timeout)
+            fallback["output"] = (
+                "[pytest 缺失，降级 function runner]\n"
+                + fallback["output"])
+            fallback["runner"] = "function_fallback"
+            return fallback
+        return result

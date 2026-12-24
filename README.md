@@ -1,4 +1,4 @@
-# 回滚派 Agent 骨架
+# 回滚派 Agent（双门验收 + 触发式扩候选）
 
 ## 评审地图（30 分钟跑通对账）
 
@@ -6,9 +6,9 @@
 |---|---|---|
 | 0–2 分钟 | `./install.sh` | Python≥3.10、零第三方依赖、版本 0.1.0 |
 | 2–5 分钟 | `./run.sh` | 单测→mock 冒烟→隐藏验收 7/7→失败样例 incomplete/退出码 4 |
-| 5–10 分钟 | 读 `docs/技术报告骨架.md` 第 1 页 | 指标表（TBD 为待真实模型，未冒充结果） |
+| 5–10 分钟 | 读 `docs/技术报告骨架.md` 第 1 页 | 指标表速览（正式报告 = `docs/技术报告.md`，骨架只作速览；TBD 为待真实模型，未冒充结果） |
 | 10–20 分钟 | 对账 `evidence/sample-run/` 与 `evidence/sample-failure/` | summary 双门/expand_decisions、ledger 八类事件、budget、真实 tests-after 日志 |
-| 20–30 分钟 | `python3 eval/verify_evalset.py` + 读 `deploy/README.md` | 建集验收六题、指定模型部署探针门禁 |
+| 20–30 分钟 | `python3 eval/verify_evalset.py` + 读 `deploy/README.md` | 建集验收八题（开发集）、指定模型部署探针门禁 |
 
 真实模型：指定模型公布后按 `deploy/start_model.sh` 部署（parser 写死必传），
 再以 OpenAI 兼容端点跑统一 CLI（见下「真实模型」）。mock 只证明管道，不证明能力。
@@ -16,19 +16,24 @@
 2026 秋季启元人工智能大赛 · 智能体赛道赛题一「仓库级自主功能开发智能体」。
 纯 Python 标准库，零第三方依赖。差异点：证据绑定、编辑护栏与失败回滚、预算治理。
 
-> 状态（2026-12-23）：骨架 + GPT6.3 采纳修订 + RepairLoop 深化落地：触发式扩候选
-> （N=3 不默认）、功能门+回归门双门、失败指纹止损/观察遮蔽/预算改策略、
-> 冻结盲测设计与强基线计分口径、冒烟层 3 题建集验收三步全过。独立 QC 见
-> ../QC报告-2026-12-23.md（P0×6 已于 2026-12-23 逐项修复并加回归测试
-> tests/test_qc_p0.py 15 题；P1×14 未修）。
-> 指定模型未公布，真实模型联调未做；mock 数字只证明管道，不证明模型能力。
+> 状态（2026-12-24）：触发式扩候选（N=3 不默认）、功能门+回归门双门、失败指纹止损/
+> 观察遮蔽/预算改策略、冻结盲测 4 题已密封（未解封未计分，密封包不随公开包发布）、
+> 开发集 8 题（冒烟 3+真实 PR 核心 5）建集验收全过、**全量单测 255/255（本地+服务器双绿）**、
+> 消融四配置 2026-12-24 练兵真跑完成（A 隐藏 3/5、B 1/5、D 全 completed 但隐藏 1/5 假完成、C 同 A 多烧 7100 Token）。
+> 练兵模型 Qwen3.8-27B 4-bit（RTX 5090，**非指定模型**）核心五题 triggered：
+> 隐藏验收累计 **5/5（混合版本累计：real1=198 版、real2=240 版、real3=209 版、
+> real4=198 版、real5=232 版，不是同版本全量）**、completed **3/5**（real1/2/3）；
+> real4 hidden true 但回归门拦截（证据不足定性）、real5 hidden true 但回归失败 test_set_prop_invalid。
+> 240 版同版本五题全量（2026-12-24 首次计分）：completed **2/5**、隐藏 **3/5**、85912 Token，
+> 与混合累计并列不混报，不宣称五题全过。服务器单测 255/255（曾 238/240，垫片环境 bug 已修复复测双绿）。
+> 组委会指定模型未公布，指定模型成绩 TBD；mock 数字只证明管道，不证明模型能力。
 
 ## 怎么跑
 
 冒烟题（mock 模型，只证明管道通，不证明模型能力）：
 
 ```bash
-cd agent
+# 在包根目录直接跑（agent 为可执行文件，无 agent/ 子目录）
 ./agent run --repo fixtures/toy_repo --task fixtures/toy_repo/TASK.md \
   --out /tmp/agent-smoke-out --model mock
 # 隐藏验收在产出副本上独立判分（Agent 不可见）：
@@ -70,8 +75,14 @@ export AGENT_MODEL_NAME=<指定模型名>
 | `pipeline.py` | 编排：地图→计划→基线→检索→候选(触发式扩)→双门评估→选优回滚重应用→收尾 |
 | `gates.py` | 双门（功能验收证据+回归无新增失败）、触发式扩候选判定、选优与失败分类 |
 | `repair.py` | RepairLoop：失败指纹止损、观察遮蔽保留收尾证据、预算策略（资源权重可调） |
+| `export_sync.py` | 导出同步后处理：确定性补齐 `__init__` 导出（real1 过题关键修复，零模型调用） |
+| `function_runner.py` | 函数式测试降级运行器：环境缺 pytest 时以标准库跑回归（real4 修复），证据不足不扩候选 |
 
-## 部署与启动探针（deploy/，离线可测，未真部署）
+## 部署与启动探针（deploy/，InfiniLM 路径未真部署）
+
+指定模型未公布，InfiniLM 路径未真部署；练兵模型 Qwen3.8-27B 已于 2026-12-23
+在 RTX 5090 上另路真部署真跑（transformers 自写 OpenAI 兼容 API，非 deploy/ 路径，
+见 `docs/技术报告.md` §3.5）。
 
 ```bash
 MODEL_PATH=/data/shared/models/<指定模型> ./deploy/start_model.sh --daemon
@@ -115,33 +126,38 @@ mock 全闭环 + 隐藏验收判分、参数错退出码 2、预算耗尽退出�
 ## 自测集与计分口径
 
 ```bash
-python3 eval/verify_evalset.py          # 建集验收三步
+python3 eval/verify_evalset.py          # 建集验收四步
 python3 eval/run_eval.py --model mock --out /tmp/eval1.json  # 强基线对比
 ```
 
-- 冒烟层 3 题（truncate/parse_duration/backoff_delays），清单与盲测设计见
+- 冒烟层 3 题（truncate/parse_duration/backoff_delays），清单见
   `fixtures/eval/manifest.json`。来源为本地构造 PR 式回退题（完整实现回退为
   父状态），非外部真实 PR，保留作管道冒烟。
-- 核心层 3 题为真实开源功能 PR 回退题（2026-12-23 联网核验，并列不替换冒烟）：
+- 核心层 5 题为真实开源功能 PR 回退题（2026-12-23 联网核验，并列不替换冒烟）：
   real1 more-itertools#1166 `subfactorial`（MIT）、
   real2 boltons#388 `human_readable_list`（BSD-3-Clause）、
-  real3 croniter#202 `precision_in_seconds`（MIT，依赖 python-dateutil）。
+  real3 croniter#202 `precision_in_seconds`（MIT，依赖 python-dateutil）、
+  real4 parse#230（MIT）、real5 addict#130 freeze/unfreeze（MIT）。
   父提交裁剪快照+PR 描述改任务说明+PR 测试作隐藏验收+gold 补丁，
   来源/许可证/裁剪范围见各题 `fixtures/eval/real*/SOURCE.md`，
   manifest 标注 source_url/license/base+head commit/核验日期。
   既有测试口径按仓库布局在 manifest `existing_tests` 声明
   （unittest discover / 函数式 `eval/run_function_tests.py` / src 布局 pythonpath）。
-- 建集验收三步：基线既有测试在案、隐藏验收基线必失败、gold 补丁后必通过
-  且既有测试无新增失败。2026-12-23 六题全过（smoke1 无 gold，由 mock 闭环覆盖；
-  real1 既有 695→gold 后 696、real2 函数式 14、real3 既有 207，均无新增失败）。
+- 建集验收四步：①基线既有测试在案 ②隐藏验收基线必失败 ③gold 补丁后必通过
+  且既有测试无新增失败 ④gold 补丁后自家功能门必过（契约合成与 gold 一致性，
+  real5 P0 新增：场景 base 不落键时 gold 也过不了功能门，前三项查不出来）。
+- gold 补丁与隐藏验收仅供建集验收与独立判分；Agent 运行时只读 repo 副本，
+  gold/隐藏验收在其运行路径上不可见。2026-12-23 开发集八题全过（smoke1 无 gold，由 mock 闭环覆盖；
+  real1 既有 695→gold 后 696、real2 函数式 14、real3 既有 207、real4 既有 47、real5 既有 120，均无新增失败）。
 - 首次运行计分：run_eval 结果文件已存在拒绝覆盖；失败按十类分类记录。
-- 冻结盲测：设计已写入 manifest（分开存放+sha256 冻结+解封记账+扰动/拒绝题），
-  题目未建，核心层 8 题中至少 4 题盲测。
+- 冻结盲测 4 题已密封：确定性 tar.gz+sha256 冻结+解封记账，建集验收 4/4 PASS
+  （既有合计 203/隐藏 19），未解封未计分，协议见 docs/blind-eval-protocol.md。
+  公开提交包不含密封包，队内保存。
 
 ## 下一里程碑缺口
 
-- 真实模型联调：部署脚本+启动探针已离线实物化（deploy/，mock 全测）；待指定模型公布后真机部署与适配。
-- 自测集：冒烟层补第 4 题、核心层扩到 8 题（已入 3 道真实 PR 题，余 5 题+盲测冻结）。
+- 真实模型联调：已用练兵模型 Qwen3.8-27B（非指定模型）在 RTX 5090 上真跑核心五题（见状态栏，混合版本累计）；指定模型公布后按 deploy/ 部署探针真机适配复跑；240 版同版本全量与消融已于 2026-12-24 练兵真跑（见状态栏与技术报告 §5）。
+- 自测集：开发集 8 题（冒烟 3+真实 PR 核心 5）+盲测 4 题密封已建；压力层未建。
 
 ## RepairLoop 深化（2026-12-23 路3）
 

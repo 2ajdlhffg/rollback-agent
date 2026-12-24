@@ -114,7 +114,7 @@ def main(argv=None):
                   file=sys.stderr)
             return 2
     budget = BudgetGovernor(
-        max_tokens=args.max_tokens if args.max_tokens is not None else _env_int("AGENT_MAX_TOKENS", 200_000),
+        max_tokens=args.max_tokens if args.max_tokens is not None else _env_int("AGENT_MAX_TOKENS", 60_000),
         max_calls=args.max_calls if args.max_calls is not None else _env_int("AGENT_MAX_CALLS", 60),
         timeout=args.timeout if args.timeout is not None else _env_int("AGENT_TIMEOUT", 1800),
         resource_weight=(args.resource_weight if args.resource_weight is not None

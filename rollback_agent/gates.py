@@ -13,6 +13,9 @@ import re
 import subprocess
 import sys
 
+from .planner import (format_contract_call, format_contract_import,
+                      format_contract_value)
+
 FAILURE_CLASSES = (
     "model_format", "edit_rejected", "functional_gate", "regression_gate",
     "static_check", "budget_exhausted", "environment", "no_candidate",
@@ -46,37 +49,200 @@ def budget_headroom(budget):
     return round(max(0.0, min(fracs)) if fracs else 0.0, 3)
 
 
+REPAIR_EXPAND_MIN_HEADROOM = 0.05
+
+
+def _short(value, limit=160):
+    # 契约内部标记（datetime/tuple/inf）先还原再截断，
+    # 失败反馈与清单渲染一致，不把 __call__ 字典喂回模型。
+    text = format_contract_value(value)
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def _call_text(item):
+    return format_contract_call(item)
+
+
+def contract_failure_items(first):
+    """从候选记录提取可直接喂回模型修复的契约失败项。
+
+    收 contract_checks 中逐条真跑失败的具体项（导入/示例/异常/
+    额外探针/__all__·pyi 同步/查表嫌疑），以及 checks 里的
+    符号未定义/无新增变更证据——real2/real5 同报「契约符号未在
+    非测试文件定义」，旧反馈只有导入/示例失败，模型不知道缺的
+    是定义本体及其位置（模块顶层 def / 目标类直接方法），修复轮
+    容易继续只改导出或嵌套定义。功能门只有笼统 reason、没有
+    具体失败项时返回空——这类失败不享受低门槛修复扩候选，
+    仍按资源门槛决定，避免无方向地烧预算。
+    """
+    if not first:
+        return []
+    gate = first.get("functional_gate") or {}
+    checks = gate.get("contract_checks") or {}
+    items = []
+    import_by_name = {}
+    for x in checks.get("imports") or []:
+        if x.get("name"):
+            import_by_name.setdefault(x["name"], x)
+    for c in gate.get("checks") or []:
+        ident = c.get("identifier")
+        if not ident:
+            continue
+        imp = import_by_name.get(ident) or {}
+        attr = imp.get("attr")
+        if not c.get("defined"):
+            if attr and "." in attr:
+                owner = attr.rsplit(".", 1)[0]
+                items.append(
+                    f"定义缺失：{attr} 未在非测试 .py 定义；须在 "
+                    f"class {owner} 类体内新增直接方法 def {ident}(self, ...):，"
+                    f"模块级 def {ident}、类外 {attr} = ... 赋值、"
+                    f"只改 __init__/__all__/测试都不算定义")
+            else:
+                module = imp.get("module")
+                where = f"模块 {module} 对应文件的" if module else ""
+                items.append(
+                    f"定义缺失：{ident} 未在非测试 .py 定义；须在"
+                    f"{where}模块顶层（0 缩进）新增 def {ident}(...): 本体，"
+                    f"嵌套 def、只加 __all__/import/文档或在测试文件"
+                    f"定义都不算落地")
+        elif not c.get("evidence"):
+            files = "、".join(c.get("defined_in") or []) or "定义文件"
+            items.append(
+                f"定义无新增/变更证据：{ident} 在 {files} 本候选未改"
+                f"定义本体（或只改注释/格式）；须原地修改该 def 本体，"
+                f"不要在别处另加同名嵌套 def")
+    for x in checks.get("imports") or []:
+        if not x.get("ok"):
+            items.append(
+                f"导入失败：{format_contract_import(x)}"
+                + (f"（{x['detail']}）" if x.get("detail") else ""))
+    for key, label in (("examples", "任务示例失败"),
+                       ("extra_probes", "额外探针失败")):
+        for x in checks.get(key) or []:
+            if not x.get("ok"):
+                expected = x.get("expected_type") or x.get("expected")
+                got = x.get("got", x.get("detail", "未返回"))
+                # got 在探针里已是 repr 字符串，不再二次 repr
+                got_text = got if isinstance(got, str) else _short(got)
+                items.append(
+                    f"{label}：{_call_text(x)} 期望={_short(expected)}"
+                    f" 实际={got_text}")
+    for x in checks.get("error_cases") or []:
+        if not x.get("ok"):
+            items.append(
+                f"异常契约失败：{_call_text(x)} 应抛 {x.get('raises')}"
+                f" 实际={x.get('detail', '未抛异常')}")
+    for x in checks.get("sync") or []:
+        missing = []
+        if x.get("in_all") is False:
+            missing.append("__all__")
+        if x.get("in_pyi") is False:
+            missing.append(".pyi")
+        if missing:
+            items.append(
+                f"同步失败：{x.get('identifier')} 在 {x.get('file')} "
+                f"未同步到 {'/'.join(missing)}")
+    suspects = checks.get("lookup_suspects") or []
+    if suspects and not checks.get("extra_probes"):
+        items.append(f"查表嫌疑且无额外探针：{_short(suspects)}，"
+                     "须改成真实泛化实现")
+    return items
+
+
+def functional_failure_feedback(first, limit=12):
+    """功能门失败反馈：具体契约失败项在前，笼统 reason 只作补充。"""
+    gate = (first or {}).get("functional_gate") or {}
+    items = contract_failure_items(first)
+    lines = []
+    if items:
+        lines.append("上一候选功能门未过，contract_checks 具体失败项"
+                     "（逐项修掉，不要只换写法）：")
+        lines += [f"- {item}" for item in items[:limit]]
+        if len(items) > limit:
+            lines.append(f"- …另有 {len(items) - limit} 项同类失败，"
+                         "按同一契约一并修")
+    elif gate.get("reason"):
+        lines.append(f"上一候选功能门未过：{gate['reason']}")
+    return "\n".join(lines)
+
+
 def should_expand(risk, first, headroom, already=1, cap=3, threshold=0.35):
     """触发式扩候选判定。first=首候选记录（None 表示尚无可用候选）。
 
-    扩条件（任一触发且预算充足 headroom>=threshold、未达 cap）：
-    threshold 由资源权重决定（repair.expand_threshold，默认权重0.3→0.35）。
-    高风险任务 / 首候选双门未全过（测试信号不足以定案）/ 无可用候选。
+    两类扩候选、两种门槛：
+    - 投机扩（高风险/回归信号不足/无候选）：headroom>=threshold
+      （资源权重决定，默认 0.35），省资源优先；
+    - 修复扩（功能门已判失败且 contract_checks 有具体失败项）：
+      这是已确认的错误而非投机，低门槛
+      REPAIR_EXPAND_MIN_HEADROOM 放行一轮带具体 reason 的修复，
+      否则首候选烧掉大半预算后 triggered 与 off 无区别（real1
+      53792/60000、余量 0.103 被 0.35 门槛拦死的教训）。
+      无具体失败项的功能门失败不享受低门槛。
     首候选双门全过且非高风险 => 不扩，省 token。
+    回归证据不足（sufficient=False，如测试运行器缺失/收集崩溃）
+    => 不扩：这是环境问题，换候选补丁修不好，只会白烧 token
+    （real4 pytest 缺失扩到 3 候选 43155 token 仍被回归门拦）。
+    先修运行器拿到真跑证据，再谈扩候选。
     """
     triggers = []
+    contract_failures = []
+    repair_expand = False
+    regression_insufficient = False
     if first is None:
         triggers.append("no_usable_candidate")
     else:
-        if not (first["functional_gate"]["passed"] and first["regression_gate"]["passed"]):
+        func_ok = first["functional_gate"]["passed"]
+        reg_ok = first["regression_gate"]["passed"]
+        regression_insufficient = \
+            first["regression_gate"].get("sufficient") is False
+        if not func_ok:
+            contract_failures = contract_failure_items(first)
+            if contract_failures:
+                triggers.append("functional_gate_failed")
+                repair_expand = True
+            else:
+                triggers.append("test_signal_insufficient")
+        elif not reg_ok:
             triggers.append("test_signal_insufficient")
     if risk.get("level") == "high":
         triggers.append("high_risk_task")
+    effective = (min(threshold, REPAIR_EXPAND_MIN_HEADROOM)
+                 if repair_expand else threshold)
     decision = {
         "expand": False, "triggers": triggers, "risk": risk,
         "budget_headroom": headroom, "already": already, "cap": cap,
-        "threshold": threshold,
+        "threshold": threshold, "effective_threshold": effective,
+        "repair_expand": repair_expand,
+        "contract_failures": contract_failures,
         "reason": "",
     }
-    if already >= cap:
+    if regression_insufficient:
+        # 证据不足不扩候选：触发保留在案，但 expand 强制 False，
+        # 修复扩低门槛也不例外——没有回归证据，选优无从对账。
+        if "regression_evidence_insufficient" not in triggers:
+            triggers.append("regression_evidence_insufficient")
+        decision["triggers"] = triggers
+        decision["reason"] = (
+            "回归证据不足（sufficient=False，测试未真跑/收集崩溃），"
+            "换候选修不好环境问题，不扩候选省 token；"
+            "先修测试运行器拿到真跑证据")
+    elif already >= cap:
         decision["reason"] = "已达候选上限"
     elif not triggers:
         decision["reason"] = "首候选双门全过且非高风险，不扩候选省资源"
-    elif headroom < threshold:
-        decision["reason"] = f"有触发{triggers}但预算余量{headroom}<门槛{threshold}，不扩"
+    elif headroom < effective:
+        decision["reason"] = (f"有触发{triggers}但预算余量{headroom}"
+                              f"<门槛{effective}，不扩")
     else:
         decision["expand"] = True
-        decision["reason"] = f"触发{triggers}且预算余量{headroom}充足，扩候选"
+        if repair_expand and headroom < threshold:
+            decision["reason"] = (
+                f"功能门失败且有{len(contract_failures)}项具体契约失败，"
+                f"修复扩候选（余量{headroom}低于投机门槛{threshold}，"
+                f"按修复门槛{effective}放行）")
+        else:
+            decision["reason"] = f"触发{triggers}且预算余量{headroom}充足，扩候选"
     return decision
 
 
@@ -112,6 +278,7 @@ def collect_symbol_index(repo):
     defined = {}
     modules = {}
     symbol_hashes = {}
+    file_ast_hashes = {}
     for root, dirs, names in os.walk(repo):
         dirs[:] = [d for d in dirs if d not in ("__pycache__", ".git")]
         for name in names:
@@ -130,6 +297,8 @@ def collect_symbol_index(repo):
                     tree = ast.parse(f.read())
             except (SyntaxError, OSError):
                 continue
+            file_ast_hashes[rel] = hashlib.sha256(
+                ast.dump(tree).encode()).hexdigest()[:16]
             for node in tree.body:
                 defs_here = []  # [(符号, 定义节点)]，哈希取最后定义（运行时生效者）
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
@@ -154,7 +323,8 @@ def collect_symbol_index(repo):
                         ast.dump(def_node).encode()).hexdigest()[:16]
                     symbol_hashes.setdefault(n, {})[rel] = digest
     return {"defined": defined, "modules": modules,
-            "symbol_hashes": symbol_hashes}
+            "symbol_hashes": symbol_hashes,
+            "file_ast_hashes": file_ast_hashes}
 
 
 _BUILTIN_SIG_NAMES = {"min", "max", "len", "print", "range", "datetime",
@@ -278,8 +448,119 @@ def _smoke_plan(signatures, name):
     return calls
 
 
+
+def _all_names_ast(src):
+    """__all__ AST 解析：赋值/元组/拼接/+=/append/extend，注释字符串不算。"""
+    try:
+        tree = ast.parse(src)
+    except SyntaxError:
+        return set()
+    names = set()
+
+    def consts(node):
+        if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+            return {x.value for x in node.elts
+                    if isinstance(x, ast.Constant)
+                    and isinstance(x.value, str)}
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return consts(node.left) | consts(node.right)
+        return set()
+
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == "__all__"
+                for t in node.targets):
+            names = consts(node.value)  # 后赋值覆盖先前（运行时语义）
+        elif isinstance(node, ast.AnnAssign) and isinstance(
+                node.target, ast.Name) and node.target.id == "__all__" \
+                and node.value is not None:
+            names = consts(node.value)
+        elif isinstance(node, ast.AugAssign) and isinstance(
+                node.target, ast.Name) and node.target.id == "__all__":
+            names |= consts(node.value)
+        elif isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
+            fn = node.value.func
+            if isinstance(fn, ast.Attribute) and isinstance(
+                    fn.value, ast.Name) and fn.value.id == "__all__":
+                if fn.attr == "append" and node.value.args and isinstance(
+                        node.value.args[0], ast.Constant):
+                    names.add(node.value.args[0].value)
+                elif fn.attr == "extend" and node.value.args:
+                    names |= consts(node.value.args[0])
+    return {n for n in names if isinstance(n, str)}
+
+
+def _pyi_names_ast(src):
+    """pyi AST 解析：函数/类/方法/变量声明名+限定名，注释提及不算。"""
+    try:
+        tree = ast.parse(src)
+    except SyntaxError:
+        return set()
+    names = set()
+
+    def walk(body, prefix=""):
+        for node in body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                 ast.ClassDef)):
+                names.add(node.name)
+                names.add(prefix + node.name)
+                walk(getattr(node, "body", []), prefix + node.name + ".")
+            elif isinstance(node, ast.AnnAssign) and isinstance(
+                    node.target, ast.Name):
+                names.add(node.target.id)
+            elif isinstance(node, ast.Assign):
+                names.update(t.id for t in node.targets
+                          if isinstance(t, ast.Name))
+    walk(tree.body)
+    return names
+
+
+def _lookup_suspects(repo, checks, examples):
+    """查表嫌疑扫描：dict 字面量键/等值比较链命中 >=2 个示例输入。
+
+    命中不直接判死（合法映射表也可能），但必须有额外未见探针
+    真跑通过才放行，见 probe_functional extras_ok。
+    """
+    wanted = {}
+    for e in examples or []:
+        args = e.get("args") or []
+        if len(args) == 1 and isinstance(args[0], (int, str)):
+            wanted.setdefault(e["name"], set()).add(args[0])
+    suspects = []
+    if not wanted:
+        return suspects
+    for c in checks:
+        keys = wanted.get(c["identifier"]) or set()
+        if len(keys) < 2:
+            continue
+        for rel in c["defined_in"]:
+            try:
+                tree = ast.parse(open(os.path.join(repo, rel),
+                                      encoding="utf-8",
+                                      errors="replace").read())
+            except (SyntaxError, OSError):
+                continue
+            dict_keys, cmp_keys = set(), set()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Dict):
+                    dict_keys |= {k.value for k in node.keys
+                                  if isinstance(k, ast.Constant)}
+                elif isinstance(node, ast.Compare) and any(
+                        isinstance(op, ast.Eq) for op in node.ops):
+                    cmp_keys |= {x.value for x in
+                                 [node.left] + node.comparators
+                                 if isinstance(x, ast.Constant)}
+            hit = keys & (dict_keys | cmp_keys)
+            if len(hit) >= 2:
+                suspects.append({"identifier": c["identifier"],
+                                 "file": rel,
+                                 "matched_example_args": sorted(
+                                     hit, key=repr)})
+    return suspects
+
+
 def probe_functional(repo, identifiers, changed_files, signatures=None,
-                     baseline_index=None, timeout=60):
+                     baseline_index=None, timeout=60, contract=None):
     """功能门证据（QC P0-2 + 验收残留堵假过）：
 
     - 主契约符号须在非测试/非 examples 文件定义；
@@ -290,6 +571,7 @@ def probe_functional(repo, identifiers, changed_files, signatures=None,
     - 模块级函数冒烟双输入调用：同平凡输出判桩，签名 TypeError 判失败。
     无主契约 => sufficient=False。
     """
+    repo = os.path.abspath(repo)  # 子进程 cwd=repo，相对路径会失效（src 布局）
     primaries = _primary_identifiers(identifiers, signatures)
     if not primaries:
         return {"passed": False, "sufficient": False, "checks": [],
@@ -316,7 +598,13 @@ def probe_functional(repo, identifiers, changed_files, signatures=None,
                     before = (base_hashes.get(ident) or {}).get(f)
                     now = (index["symbol_hashes"].get(ident) or {}).get(f)
                     if before is not None and before == now:
-                        continue  # 注释/格式触碰，AST 未变
+                        # 符号本身未变但文件 AST 变了（如 real4 改类型
+                        # 映射表、parse 函数体不动）仍算行为改动证据；
+                        # 注释/格式触碰文件 AST 也不变，继续拦截。
+                        fb = (base.get("file_ast_hashes") or {}).get(f)
+                        fn_ = (index.get("file_ast_hashes") or {}).get(f)
+                        if fb is None or fb == fn_:
+                            continue
                 evidence = "modified"
                 break
         checks.append({
@@ -434,12 +722,199 @@ def probe_functional(repo, identifiers, changed_files, signatures=None,
                 file_ok.append(a.kwarg is not None
                                or set(c["keyword_params"]) <= found)
             c["signature_ok"] = any(file_ok) if file_ok else True
+    # 契约细则核查：顶层导入/示例断言/异常契约/__all__+pyi 同步。
+    # real1 教训：recipes.py 定义+冒烟非平凡曾假过双门，hidden 才发现
+    # 未导出或实现错；任务明写的契约必须在功能门内逐条真跑。
+    contract = contract or {}
+    extras = {"imports": [], "examples": [], "error_cases": [],
+              "extra_probes": [], "sync": [], "lookup_suspects": [],
+              "extraction_empty": contract.get("empty_fields") or [],
+              "coverage": contract.get("coverage") or
+              ("empty" if not (contract.get("imports") or
+                               contract.get("examples") or
+                               contract.get("error_cases")) else "partial")}
+    import_contracts = [c for c in contract.get("imports") or []
+                        if c.get("name") in primaries]
+    examples = [e for e in contract.get("examples") or []
+                if e.get("name") in primaries]
+    error_cases = [e for e in contract.get("error_cases") or []
+                   if e.get("name") in primaries]
+    extra_probes = [e for e in contract.get("extra_probes") or []
+                    if e.get("name") in primaries]
+    extras["lookup_suspects"] = _lookup_suspects(repo, checks, examples)
+    if import_contracts or examples or error_cases or extra_probes:
+        probe2 = (
+            "import builtins, datetime as _dt, importlib, json, sys\n"
+            f"sys.path.insert(0, {os.path.join(repo, 'src')!r})\n"
+            "sys.path.insert(0, '.')\n"
+            f"imports = {import_contracts!r}\n"
+            f"examples = {examples!r}\n"
+            f"errors = {error_cases!r}\n"
+            f"probes = {extra_probes!r}\n"
+            f"defined_mods = {defined_mods!r}\n"
+            "fns = {}; classes = {}\n"
+            "out = {'imports': [], 'examples': [], 'error_cases': [], 'extra_probes': []}\n"
+            "def dec(v):\n"
+            "    if isinstance(v, dict):\n"
+            "        if '__call__' in v:\n"
+            "            cls = getattr(_dt, v['__call__'])\n"
+            "            return cls(*[dec(x) for x in v.get('args') or []], **{k: dec(x) for k, x in (v.get('kwargs') or {}).items()})\n"
+            "        if '__tuple__' in v: return tuple(dec(x) for x in v['__tuple__'])\n"
+            "        if '__float__' in v: return float(v['__float__'])\n"
+            "        return {k: dec(x) for k, x in v.items()}\n"
+            "    if isinstance(v, list): return [dec(x) for x in v]\n"
+            "    return v\n"
+            "for c in imports:\n"
+            "    try:\n"
+            "        obj = importlib.import_module(c['module'])\n"
+            "        attr = c.get('attr') or c['name']\n"
+            "        parts = attr.split('.')\n"
+            "        for part in parts:\n"
+            "            obj = getattr(obj, part)\n"
+            "        ok = callable(obj)\n"
+            "        if ok:\n"
+            "            fns[(c['name'], attr)] = obj; fns.setdefault((c['name'], None), obj)\n"
+            "            if len(parts) > 1:\n"
+            "                owner = importlib.import_module(c['module'])\n"
+            "                for part in parts[:-1]: owner = getattr(owner, part)\n"
+            "                if isinstance(owner, type): classes[parts[-2]] = owner\n"
+            "        out['imports'].append({**c, 'ok': ok})\n"
+            "    except Exception as e:\n"
+            "        try:\n"
+            "            owner = importlib.import_module(c['module'])\n"
+            "            for part in (c.get('attr') or c['name']).split('.')[:-1]: owner = getattr(owner, part)\n"
+            "            if isinstance(owner, type): classes[owner.__name__] = owner\n"
+            "        except Exception:\n"
+            "            pass\n"
+            "        out['imports'].append({**c, 'ok': False, 'detail': repr(e)[:200]})\n"
+            "def resolve(item):\n"
+            "    key = (item['name'], item.get('attr'))\n"
+            "    if key in fns: return fns[key]\n"
+            "    if (item['name'], None) in fns: return fns[(item['name'], None)]\n"
+            "    for m in defined_mods.get(item['name'], []):\n"
+            "        try:\n"
+            "            mod = importlib.import_module(m)\n"
+            "        except Exception:\n"
+            "            continue\n"
+            "        fn = getattr(mod, item['name'], None)\n"
+            "        if callable(fn): return fn\n"
+            "        for v in vars(mod).values():\n"
+            "            if isinstance(v, type):\n"
+            "                classes.setdefault(v.__name__, v)\n"
+            "                if callable(getattr(v, item['name'], None)):\n"
+            "                    return getattr(v, item['name'])\n"
+            "    return None\n"
+            "def run_item(item):\n"
+            "    sc = item.get('scenario')\n"
+            "    if sc:\n"
+            "        resolve(item)\n"
+            "        ns = dict(classes)\n"
+            "        for (n, a), fn in fns.items(): ns.setdefault(n, fn)\n"
+            "        for line in sc.get('setup') or []: exec(line, ns)\n"
+            "        if sc.get('stmt'):\n"
+            "            exec(sc['stmt'], ns); return None\n"
+            "        return eval(sc['expr'], ns)\n"
+            "    fn = resolve(item)\n"
+            "    if fn is None: raise LookupError('unresolved:' + item['name'])\n"
+            "    return fn(*[dec(x) for x in item.get('args') or []], **{k: dec(v) for k, v in (item.get('kwargs') or {}).items()})\n"
+            "def judge(item, got):\n"
+            "    if item.get('result_fixed'):\n"
+            "        got = list(getattr(got, 'fixed', got) or [])\n"
+            "    if item.get('expected_type'):\n"
+            "        return item['expected_type'] in [c.__name__ for c in type(got).__mro__]\n"
+            "    if 'check' in item:\n"
+            "        chk = item['check']\n"
+            "        if chk.get('type') == 'int' and not (isinstance(got, int) and not isinstance(got, bool)): return False\n"
+            "        if chk.get('not_trivial') and got in (None, '', [], {}, 0, False): return False\n"
+            "        if 'gt' in chk and not (isinstance(got, (int, float)) and got > chk['gt']): return False\n"
+            "        if 'contains' in chk and chk['contains'] not in str(got): return False\n"
+            "        if 'not_in_expected' in chk and got in chk['not_in_expected']: return False\n"
+            "        return True\n"
+            "    exp = dec(item.get('expected'))\n"
+            "    if isinstance(got, tuple): got = list(got)\n"
+            "    return got == exp\n"
+            "for key, items in (('examples', examples), ('extra_probes', probes)):\n"
+            "    for e in items:\n"
+            "        try:\n"
+            "            got = run_item(e)\n"
+            "            out[key].append({**e, 'got': repr(got)[:120], 'ok': bool(judge(e, got))})\n"
+            "        except Exception as ex:\n"
+            "            out[key].append({**e, 'ok': False, 'detail': repr(ex)[:200]})\n"
+            "for e in errors:\n"
+            "    try:\n"
+            "        run_item(e)\n"
+            "        out['error_cases'].append({**e, 'ok': False, 'detail': 'no_raise'})\n"
+            "    except Exception as ex:\n"
+            "        exp_name = e['raises']\n"
+            "        exp_cls = getattr(builtins, exp_name, None)\n"
+            "        if exp_cls is None and '.' in exp_name:\n"
+            "            try:\n"
+            "                mod = importlib.import_module(exp_name.rsplit('.', 1)[0])\n"
+            "                exp_cls = getattr(mod, exp_name.rsplit('.', 1)[-1], None)\n"
+            "            except Exception:\n"
+            "                exp_cls = None\n"
+            "        ok = bool(exp_cls) and issubclass(type(ex), exp_cls)\n"
+            "        out['error_cases'].append({**e, 'ok': ok, 'detail': type(ex).__name__})\n"
+            "print(json.dumps(out, default=str))\n")
+        try:
+            proc = subprocess.run([sys.executable, "-c", probe2], cwd=repo,
+                                  capture_output=True, text=True,
+                                  timeout=max(1, timeout),
+                                  stdin=subprocess.DEVNULL)
+            payload = json.loads(proc.stdout.strip().splitlines()[-1])
+            for k in ("imports", "examples", "error_cases",
+                      "extra_probes"):
+                extras[k] = payload.get(k) or []
+        except Exception as e:
+            extras["imports"] = [{**c, "ok": False,
+                                  "detail": f"probe_error:{e}"}
+                                 for c in import_contracts]
+            extras["examples"] = [{**e, "ok": False} for e in examples]
+            extras["error_cases"] = [{**e, "ok": False}
+                                     for e in error_cases]
+            extras["extra_probes"] = [{**e, "ok": False}
+                                      for e in extra_probes]
+    if contract.get("requires_all") or contract.get("requires_pyi"):
+        for c in checks:
+            for rel in c["defined_in"]:
+                item = {"identifier": c["identifier"], "file": rel}
+                try:
+                    src = open(os.path.join(repo, rel),
+                               encoding="utf-8", errors="replace").read()
+                except OSError:
+                    src = ""
+                if contract.get("requires_all"):
+                    item["in_all"] = c["identifier"] in _all_names_ast(src)
+                    item["all_source"] = "ast"
+                if contract.get("requires_pyi"):
+                    names = set()
+                    for pyi in (rel[:-3] + ".pyi",
+                                os.path.join(os.path.dirname(rel),
+                                             "__init__.pyi")):
+                        try:
+                            names |= _pyi_names_ast(open(
+                                os.path.join(repo, pyi), encoding="utf-8",
+                                errors="replace").read())
+                        except OSError:
+                            pass
+                    item["in_pyi"] = c["identifier"] in names or any(
+                        n.endswith("." + c["identifier"]) for n in names)
+                    item["pyi_source"] = "ast"
+                extras["sync"].append(item)
+    extras_ok = (
+        all(x.get("ok") for x in extras["imports"])
+        and all(x.get("ok") for x in extras["examples"])
+        and all(x.get("ok") for x in extras["error_cases"])
+        and all(x.get("ok") for x in extras["extra_probes"])
+        and not (extras["lookup_suspects"] and not extra_probes)
+        and all(x.get("in_all", True) and x.get("in_pyi", True)
+                for x in extras["sync"]))
     all_evidence = all(c["evidence"] for c in checks)
     all_defined = all(c["defined"] for c in checks)
     smoke_ok = all(c["smoke_call"]["verdict"] != "fail" for c in checks)
     passed = bool(all_defined and all_evidence and import_ok and smoke_ok
                   and all(c["reachable_via"] for c in checks)
-                  and all(c["signature_ok"] for c in checks))
+                  and all(c["signature_ok"] for c in checks) and extras_ok)
     if passed:
         reason = ""
     elif not all_defined:
@@ -457,6 +932,22 @@ def probe_functional(repo, identifiers, changed_files, signatures=None,
         bad = [c["identifier"] for c in checks
                if c["smoke_call"]["verdict"] == "fail"]
         reason = f"冒烟调用判桩/签名不符：{bad}（双输入同平凡输出或签名TypeError）"
+    elif not extras_ok:
+        bad = []
+        if not all(x.get("ok") for x in extras["imports"]):
+            bad.append(f"顶层导入契约未满足{extras['imports']}")
+        if not all(x.get("ok") for x in extras["examples"]):
+            bad.append(f"任务示例断言失败{extras['examples']}")
+        if not all(x.get("ok") for x in extras["error_cases"]):
+            bad.append(f"异常契约失败{extras['error_cases']}")
+        if not all(x.get("ok") for x in extras["extra_probes"]):
+            bad.append(f"额外探针失败（查表/未见输入）{extras['extra_probes']}")
+        if extras["lookup_suspects"] and not extra_probes:
+            bad.append(f"查表嫌疑且无额外探针{extras['lookup_suspects']}")
+        if not all(x.get("in_all", True) and x.get("in_pyi", True)
+                   for x in extras["sync"]):
+            bad.append(f"__all__/pyi未同步{extras['sync']}")
+        reason = "；".join(bad)
     else:
         reason = "契约签名关键字参数与末个定义不一致"
     return {"passed": passed,
@@ -464,6 +955,7 @@ def probe_functional(repo, identifiers, changed_files, signatures=None,
             "checks": checks,
             "import_smoke": {"modules": sorted(mods), "ok": import_ok,
                              "detail": import_detail},
+            "contract_checks": extras,
             "reason": reason}
 
 

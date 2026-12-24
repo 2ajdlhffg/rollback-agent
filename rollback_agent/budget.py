@@ -7,7 +7,7 @@ class BudgetExhausted(Exception):
 
 
 class BudgetGovernor:
-    def __init__(self, max_tokens=200_000, max_calls=60, timeout=1800,
+    def __init__(self, max_tokens=60_000, max_calls=60, timeout=1800,
                  resource_weight=0.3):
         # 资源权重：评分中资源开销占比的估计，权重公布后由 CLI/env 调档
         # （--resource-weight / AGENT_RESOURCE_WEIGHT），策略见 repair.strategy_for

@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 
 from .budget import BudgetExhausted
-from .editor import parse_patch
+from .editor import blocks_to_patch, normalize_patch_text, parse_patch
 
 
 def estimate_tokens(text):
@@ -48,16 +48,46 @@ AGENT_TOOLS = [
         "description": "读取仓库内一个文本文件的完整内容（只读）",
         "parameters": {"type": "object",
                        "properties": {"path": {"type": "string",
-                                               "description": "仓库相对路径"}},
+                                               "description": "仓库相对路径"},
+                                      "start_line": {"type": "integer",
+                                                     "description": "起始行(可选)"},
+                                      "end_line": {"type": "integer",
+                                                   "description": "结束行(可选,最多120行)"}},
                        "required": ["path"]}}},
     {"type": "function", "function": {
         "name": "edit",
-        "description": "提交 SEARCH/REPLACE 补丁完成任务（终结动作）",
+        # 结构化三字段而非单个抽象 patch 字符串：2026-12-23 实测弱模型
+        # 强制 edit 时只给空 patch/不给 SEARCH/REPLACE。必填具体字段
+        # + 示例把「写补丁」拆成填表动作。patch/edits 为兼容通道。
+        "description": (
+            "提交代码修改完成任务（终结动作，必须填满 path/search/replace）。"
+            "示例：edit(path=\"pkg/mod.py\", "
+            "search=\"def old():\\n    return 1\", "
+            "replace=\"def old():\\n    return 2\\n\\n\\ndef new():\\n    return 3\")。"
+            "search 必须是文件中逐字存在且唯一的原文片段；"
+            "replace 是替换后的完整新片段（不是 diff、不要省略号）；"
+            "新建文件 search 传空字符串、replace 传完整文件内容；"
+            "改多个文件时另在 edits 数组里逐个给出 {path,search,replace}。"),
         "parameters": {"type": "object",
-                       "properties": {"patch": {"type": "string",
-                                                "description":
-                                                "SEARCH/REPLACE 补丁块文本"}},
-                       "required": ["patch"]}}},
+                       "properties": {
+                           "path": {"type": "string",
+                                    "description": "要修改文件的仓库相对路径，如 pkg/mod.py"},
+                           "search": {"type": "string",
+                                      "description": "文件中逐字存在且唯一的原文片段；新建文件传空字符串"},
+                           "replace": {"type": "string",
+                                       "description": "替换后的完整新代码片段；新建文件传完整文件内容"},
+                           "edits": {"type": "array",
+                                     "description": "多文件修改列表，每项 {path,search,replace}",
+                                     "items": {"type": "object",
+                                               "properties": {
+                                                   "path": {"type": "string"},
+                                                   "search": {"type": "string"},
+                                                   "replace": {"type": "string"}},
+                                               "required": ["path", "search",
+                                                            "replace"]}},
+                           "patch": {"type": "string",
+                                     "description": "兼容通道：SEARCH/REPLACE 补丁块文本（优先用 path/search/replace）"}},
+                       "required": ["path", "search", "replace"]}}},
 ]
 AGENT_TOOL_NAMES = {t["function"]["name"] for t in AGENT_TOOLS}
 
@@ -192,6 +222,71 @@ def _classify_tools_rejection(status, body_text):
     return "tools_rejected"
 
 
+_PATH_KEYS = ("path", "file", "file_path", "filename", "target")
+_SEARCH_KEYS = ("search", "old", "old_text", "old_code", "original", "before")
+_REPLACE_KEYS = ("replace", "new", "new_text", "new_code", "replacement", "after")
+_WHOLE_KEYS = ("content", "full_content", "new_content", "file_content")
+
+
+def _first_str(args, keys):
+    for key in keys:
+        value = args.get(key)
+        if isinstance(value, str) and value != "":
+            return value
+    return None
+
+
+def _block_from_args(args):
+    """单个结构化 edit 参数 -> 块 dict 或 None（空/缺字段判 None 触发纠错重试）。"""
+    if not isinstance(args, dict):
+        return None
+    path = _first_str(args, _PATH_KEYS)
+    if not path:
+        return None
+    whole = _first_str(args, _WHOLE_KEYS)
+    if whole and whole.strip():
+        return {"path": path.strip(), "search": "", "replace": whole,
+                "whole": True}
+    search = _first_str(args, _SEARCH_KEYS)
+    replace = _first_str(args, _REPLACE_KEYS)
+    # search="" 新建文件、replace="" 删除片段都合法，但两者不能同时为空
+    if search is None and any(isinstance(args.get(k), str)
+                              for k in _SEARCH_KEYS):
+        search = ""
+    if replace is None and any(isinstance(args.get(k), str)
+                               for k in _REPLACE_KEYS):
+        replace = ""
+    if search is None or replace is None:
+        return None
+    if not search.strip() and not replace.strip():
+        return None
+    return {"path": path.strip(), "search": search, "replace": replace}
+
+
+def patch_from_edit_args(args):
+    """edit 工具参数（任意模型写法）-> 规范补丁文本或 None。
+
+    接受：{path,search,replace}（及别名）/ {edits:[...]} /
+    {patch: SEARCH块|markdown围栏|unified diff} / {path,content} 整文件。
+    空 edit {} / 缺字段 / 全空字符串返回 None，由流水线回传示例纠错。
+    """
+    if not isinstance(args, dict) or not args:
+        return None
+    blocks = []
+    edits = args.get("edits") or args.get("changes") or args.get("files")
+    if isinstance(edits, list):
+        blocks = [b for b in (_block_from_args(e) for e in edits) if b]
+    first = _block_from_args(args)
+    if first and first not in blocks:
+        blocks.insert(0, first)
+    if blocks:
+        return blocks_to_patch(blocks)
+    patch = args.get("patch") or args.get("diff")
+    if isinstance(patch, str) and patch.strip():
+        return normalize_patch_text(patch, path_hint=_first_str(args, _PATH_KEYS))
+    return None
+
+
 def extract_patch_from_reply(reply):
     """三档解析统一出口：返回 SEARCH/REPLACE 补丁文本或 None。
 
@@ -200,6 +295,7 @@ def extract_patch_from_reply(reply):
     档3 纯文本补丁：reply 文本直接含 SEARCH/REPLACE 块。
     """
     if isinstance(reply, dict):
+        patches = []  # 同轮多个 edit 调用全合并：只取第一个会丢多文件修改
         for call in reply.get("tool_calls") or []:
             fn = (call.get("function") or {})
             if fn.get("name") not in (None, "edit"):
@@ -212,20 +308,25 @@ def extract_patch_from_reply(reply):
                     args = json.loads(raw or "{}")
                 except (json.JSONDecodeError, TypeError):
                     continue
-            if isinstance(args, dict) and args.get("patch"):
-                return args["patch"], "native"
+            patch = patch_from_edit_args(args)
+            if patch:
+                patches.append(patch)
+        if patches:
+            return chr(10).join(patches), "native"
         reply = content_text(reply.get("content"))
     text = reply or ""
     start, end = text.find("{"), text.rfind("}")
     if start >= 0 and end > start:
         try:
             obj = json.loads(text[start:end + 1])
-            if isinstance(obj, dict) and obj.get("patch"):
-                return obj["patch"], "json"
+            patch = patch_from_edit_args(obj)
+            if patch:
+                return patch, "json"
         except json.JSONDecodeError:
             pass
-    if parse_patch(text):
-        return text, "text_patch"
+    patch = normalize_patch_text(text)
+    if patch:
+        return patch, "text_patch"
     return None, None
 
 
@@ -335,10 +436,12 @@ class OpenAICompatibleModel:
         prompt_est = estimate_tokens(json.dumps(
             {"messages": messages, "tools": tools or []},
             ensure_ascii=False))
-        max_tokens = budget.remaining_tokens() - prompt_est
-        if max_tokens <= 0:
+        # 单次输出封顶 2048（优化组 12-23，原 4096）：补丁远小于此，
+        # 防长思考烧 token/时间，也防一次请求带 19 万 max_tokens 打爆服务端。
+        max_tokens = min(2048, budget.remaining_tokens() - prompt_est)
+        if max_tokens < 256:
             raise BudgetExhausted(
-                f"prompt 估算 {prompt_est} token 已耗尽剩余预算 "
+                f"prompt 估算 {prompt_est} token 后剩余不足最小输出 256，剩余预算 "
                 f"{budget.remaining_tokens()}")
         remaining = budget.remaining_seconds()
         if remaining <= 0:

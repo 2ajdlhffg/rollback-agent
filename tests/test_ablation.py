@@ -158,7 +158,8 @@ class TestAblationC(unittest.TestCase):
     def test_edit_reject_fingerprint_no_longer_stops(self):
         summary, model = _run([_REJECT1, _REJECT2, _REJECT3],
                               fingerprint_stop=False)
-        self.assertEqual(len(summary["candidates"]), 3)
+        # edit 重试在候选内完成：3 次调用同属候选 1，不扩候选
+        self.assertEqual(len(summary["candidates"]), 1)
         self.assertEqual(model.calls, 3)
         self.assertEqual(summary["failure_class"], "no_candidate")
 
@@ -193,7 +194,8 @@ class TestAblationD(unittest.TestCase):
         # 编辑护栏是独立机制：被拒尝试不算直交对象，首个已应用候选才直交
         summary, model = _run([_REJECT1, _WRONG1, _GOOD], gates_enabled=False)
         self.assertEqual(model.calls, 2)
-        self.assertEqual(summary["gates"]["selected_candidate"], 2)
+        # 被拒后候选内重试即应用，首个已应用候选仍是候选 1
+        self.assertEqual(summary["gates"]["selected_candidate"], 1)
         self.assertEqual(summary["status"], "completed")
 
     def test_fingerprint_stop_still_active_in_d(self):

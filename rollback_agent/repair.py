@@ -113,7 +113,7 @@ _EVIDENCE_RE = re.compile(
     r"^OK$|new_failures|新增失败|Exception|Error[:\s]|✗|✘)", re.M)
 
 
-def mask_observation(text, limit_chars=4000):
+def mask_observation(text, limit_chars=1600):
     """长观察遮蔽：保留头部+证据行+尾部，中段噪声折叠并标注省略量。
 
     返回 (遮蔽后文本, stats)。保证：长度 <= limit_chars（标注行除外）、
@@ -126,7 +126,7 @@ def mask_observation(text, limit_chars=4000):
                       "kept_chars": len(text), "omitted_lines": 0,
                       "evidence_lines_kept": 0}
     lines = text.splitlines()
-    head_n, tail_n = 15, 25
+    head_n, tail_n = 5, 12
     head, tail = lines[:head_n], lines[-tail_n:]
     middle = lines[head_n:-tail_n] if len(lines) > head_n + tail_n else []
     # 中段只留证据行，重复折叠计数
@@ -193,10 +193,10 @@ def strategy_for(headroom, resource_weight=DEFAULT_RESOURCE_WEIGHT, cap=3):
         tier = "critical"
     table = {
         #            候选上限系数 修复轮 观察上限字 允许扩
-        "abundant": (1.0,        3,    4000,     True),
-        "normal":   (1.0,        3,    4000,     True),
-        "tight":    (0.67,       1,    2000,     False),
-        "critical": (0.34,       1,    1000,     False),
+        "abundant": (1.0,        3,    1600,     True),
+        "normal":   (1.0,        3,    1600,     True),
+        "tight":    (0.67,       1,    1000,     False),
+        "critical": (0.34,       1,    600,      False),
     }
     cap_factor, repair_rounds, obs_limit, allow_expand = table[tier]
     return {

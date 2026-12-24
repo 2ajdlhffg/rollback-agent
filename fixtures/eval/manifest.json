@@ -1,9 +1,55 @@
 {
   "blind_set": {
-    "design": "冻结盲测4题密封保存于队内，不随公开仓库发布；版本冻结后统一解封、首次运行计分、解封即消耗。协议见docs/blind-eval-protocol.md。",
-    "status": "built_frozen_not_published",
+    "design": "冻结盲测：4道真实PR功能开发题密封为确定性tar.gz（fixtures/eval/blind/），manifest只登记整包sha256与元数据不登记任务细节；开发期不解包不读题，版本冻结后统一解封、首次运行计分，解封即消耗。协议见docs/blind-eval-protocol.md。verify路径在密封包内，公开包不含此文件。",
+    "status": "built_frozen",
+    "frozen_date": "2026-12-23",
     "count": 4,
-    "protocol": "docs/blind-eval-protocol.md"
+    "protocol": "docs/blind-eval-protocol.md",
+    "seal": "deterministic_tar_gz_sha256",
+    "verify": "fixtures/eval/blind/verify_blind.py",
+    "target_size": "核心层8题中至少4题盲测，冒烟层不计盲测",
+    "items": [
+      {
+        "id": "blind1",
+        "bundle": "blind/blind1.tar.gz",
+        "sha256": "13029e94cf3d1346affdd17063b1e49c46fa1600b189f848147814880d7564db",
+        "license": "MIT",
+        "layer": "core",
+        "type": "contract",
+        "provenance": "real_pr",
+        "bytes": 18083
+      },
+      {
+        "id": "blind2",
+        "bundle": "blind/blind2.tar.gz",
+        "sha256": "7a5d30d10a74c09552f834cb3442987872b19994dc5e0c6880358d4121faee0b",
+        "license": "MIT",
+        "layer": "core",
+        "type": "contract",
+        "provenance": "real_pr",
+        "bytes": 17462
+      },
+      {
+        "id": "blind3",
+        "bundle": "blind/blind3.tar.gz",
+        "sha256": "480869e23591960236558d966815b9713964ed1ee0ae758c56ab87ac02931346",
+        "license": "MIT",
+        "layer": "core",
+        "type": "contract",
+        "provenance": "real_pr",
+        "bytes": 35176
+      },
+      {
+        "id": "blind4",
+        "bundle": "blind/blind4.tar.gz",
+        "sha256": "b3976e2ccd0812c7ab64e3ddab2a91d1af12c894976c07470948cda73c849833",
+        "license": "BSD-3-Clause",
+        "layer": "core",
+        "type": "contract",
+        "provenance": "real_pr",
+        "bytes": 78066
+      }
+    ]
   },
   "created": "2026-12-23",
   "note": "冒烟层3题为本地构造PR式回退题（完整实现回退为父状态，非外部真实PR，保留作管道冒烟）；核心层real1-5为2026-12-23联网核验的真实开源功能PR回退题（父提交裁剪快照+PR描述改任务说明+PR测试作隐藏验收+gold补丁，来源/许可证/裁剪范围见各题SOURCE.md）。契约型与描述型分开统计。",

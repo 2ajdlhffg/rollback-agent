@@ -1,9 +1,11 @@
 # deploy/：InfiniLM 部署脚本 + 启动协议探针
 
-状态（2026-12-23）：离线实物化完成，mock 端点全测通过；**未真部署**——
-指定模型未公布、未租服务器。模型公布后按本文「公布后第一小时」走。
+状态（2026-12-24）：离线实物化完成，mock 端点全测通过；**InfiniLM 路径未真部署**——
+指定模型未公布。练兵模型 Qwen3.8-27B 已于 2026-12-23 在 RTX 5090 上另路真部署
+真跑（transformers 自写 OpenAI 兼容 API，非本目录路径，见 `docs/技术报告.md` §3.5）。
+指定模型公布后按本文「公布后第一小时」走。
 
-依据：`../../研究-InfiniLM与算力.md`（2026-12-22 核 InfiniLM 官方
+依据：队内研究笔记（2026-12-22 核 InfiniLM 官方
 `docs/tool-calling.md`）。核心坑：`--tool-call-parser` 默认 `none` 拒绝带
 tools 的请求；历史 `tool_call_id` 严格配对；`tool_choice=required` 只是
 事后校验；schema 禁 `strict`/非本地 `$ref`（格式错 502）；思考模型预算
@@ -92,7 +94,8 @@ tool-call/parser 字样，各给一句修复提示。
 ## 离线测试
 
 ```bash
-cd agent && python3 -m unittest tests.test_deploy_probe -v
+# 在包根目录跑（agent 为可执行文件，无 agent/ 子目录）
+python3 -m unittest tests.test_deploy_probe -v
 ```
 
 覆盖：parser 推断（含 deferred 不被误吞）、schema/ID 配对/call 校验、

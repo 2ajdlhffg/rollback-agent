@@ -206,11 +206,14 @@ class TestBudgetResidual(unittest.TestCase):
 
 class TestToolCallsResidual(unittest.TestCase):
     def test_dict_arguments_and_list_content(self):
+        # dict 形态 arguments 兼容；不可解析的 patch 不再原样透传
+        # （会直接在 Editor 被拒），须是真补丁才返回
+        block = "<<<<<<< SEARCH a.py\nx=1\n=======\nx=2\n>>>>>>> REPLACE"
         patch, mode = extract_patch_from_reply({
             "content": [{"type": "text", "text": ""}],
             "tool_calls": [{"id": "c1", "function": {
-                "name": "edit", "arguments": {"patch": "P"}}}]})
-        self.assertEqual((patch, mode), ("P", "native"))
+                "name": "edit", "arguments": {"patch": block}}}]})
+        self.assertEqual((patch, mode), (block, "native"))
 
     def test_sanitize_preserves_strict_param_name(self):
         clean, _ = sanitize_tools([{

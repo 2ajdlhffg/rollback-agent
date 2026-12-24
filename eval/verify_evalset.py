@@ -1,5 +1,7 @@
-"""建集验收三步：①基线既有测试状态在案 ②隐藏验收在基线必失败
-③gold 补丁应用后隐藏验收必通过且既有测试无新增失败。
+"""建集验收四步：①基线既有测试状态在案 ②隐藏验收在基线必失败
+③gold 补丁应用后隐藏验收必通过且既有测试无新增失败
+④gold 补丁后自家功能门必过（契约合成与 gold 一致性，real5 P0：
+场景 base 不落键时 gold 也过不了功能门，前三步查不出来）。
 用法：python3 eval/verify_evalset.py（在 agent/ 目录下）
 
 既有测试口径：manifest 任务可选 existing_tests 配置，缺省为
@@ -19,6 +21,8 @@ import tempfile
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, ROOT)
 from rollback_agent.editor import Editor  # noqa: E402
+from rollback_agent.gates import collect_symbol_index, probe_functional  # noqa: E402
+from rollback_agent.planner import extract_contract  # noqa: E402
 
 MANIFEST = os.path.join(ROOT, "fixtures", "eval", "manifest.json")
 
@@ -78,12 +82,26 @@ def verify(task):
         if task.get("gold_patch"):
             gold = open(os.path.normpath(os.path.join(
                 ROOT, "fixtures", "eval", task["gold_patch"])), encoding="utf-8").read()
-            Editor(work).apply_patch(gold)
+            baseline_index = collect_symbol_index(work)
+            done = Editor(work).apply_patch(gold)
             rc, out = run([sys.executable, hidden, work], d)
             rows.append(("hidden_passes_after_gold", rc == 0,
                          out.splitlines()[-1] if out else ""))
             rc, detail = run_existing_tests(task, work)
             rows.append(("existing_tests_after_gold", rc == 0, detail))
+            # ④ gold 后功能门必过：契约从任务原文提取，与流水线同口径
+            task_text = open(os.path.normpath(os.path.join(
+                ROOT, "fixtures", "eval", task["task"])),
+                encoding="utf-8").read()
+            contract = extract_contract(task_text)
+            gate = probe_functional(
+                work, contract["identifiers"],
+                [r["path"] for r in done],
+                signatures=contract.get("signatures"),
+                contract=contract, baseline_index=baseline_index)
+            rows.append(("functional_gate_passes_after_gold",
+                         bool(gate.get("passed")),
+                         str(gate.get("reason") or "")[:200]))
         else:
             rows.append(("hidden_passes_after_gold", None,
                          "无gold补丁，由mock冒烟闭环覆盖（见tests/test_smoke_e2e）"))
